@@ -65,12 +65,21 @@ initConsent();
 trackViewItem(globalThis.__ikraProduct);
 
 if (typeof document !== 'undefined') document.addEventListener('click', event => {
+  const orderButton = event.target.closest('button');
+  if (orderButton && /^(заказать|замовити)$/i.test(orderButton.textContent.trim())) {
+    track('click_order');
+  }
   const anchor = event.target.closest('a[href]');
   if (!anchor) return;
   const href = anchor.getAttribute('href') ?? '';
   let method;
-  if (/^tel:/i.test(href)) method = 'phone';
-  else if (/t\.me\//i.test(href)) method = 'telegram';
+  if (/^tel:\+380636002006$/i.test(href)) {
+    track('click_phone');
+    method = 'phone';
+  } else if (/t\.me\//i.test(href)) {
+    track('click_telegram');
+    method = 'telegram';
+  }
   else if (/viber:/i.test(href)) method = 'viber';
   if (method) {
     try { globalThis.gtag?.('event', 'conversion', { send_to: config.analytics.conversions.call }); } catch { /* noop */ }
