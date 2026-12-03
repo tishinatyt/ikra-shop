@@ -1,5 +1,6 @@
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { varieties, snippet } from './seo-content.mjs';
@@ -394,10 +395,15 @@ const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 if (outputRoot !== resolve(projectRoot, 'dist')) throw new Error('Запустіть збірку з кореня проєкту.');
 await rm(outputRoot, { recursive: true, force: true });
 await mkdir(outputRoot, { recursive: true });
+// GitHub Pages caches files for 10 minutes. A version tag on every style and script URL makes a new page
+// load its own styles and scripts, so a visitor never gets new markup with an old stylesheet.
+const assetSources = ['src/style.css', 'src/app.mjs', 'src/analytics.mjs', 'src/shop.mjs', 'config.mjs', 'assets/js/roe.js'];
+const assetVersion = createHash('sha256').update((await Promise.all(assetSources.map(file => readFile(file)))).join('\0'))
+  .digest('hex').slice(0, 10);
+const versioned = source => source.replace(/from '\.\.?\/(config|shop|analytics)\.mjs'/g, (_, name) => "from './" + name + '.mjs?v=' + assetVersion + "'");
 await cp('src/style.css', 'dist/style.css');
-await cp('src/app.mjs', 'dist/app.mjs');
-await writeFile('dist/analytics.mjs', (await readFile('src/analytics.mjs', 'utf8'))
-  .replace("from '../config.mjs'", "from './config.mjs'"));
+await writeFile('dist/app.mjs', versioned(await readFile('src/app.mjs', 'utf8')));
+await writeFile('dist/analytics.mjs', versioned(await readFile('src/analytics.mjs', 'utf8')));
 await cp('src/shop.mjs', 'dist/shop.mjs');
 await mkdir('dist/assets/js', { recursive: true });
 await cp('assets/js/roe.js', 'dist/assets/js/roe.js');
@@ -507,10 +513,10 @@ ${base ? '<link rel="canonical" href="' + e(absolute(path)) + '"><meta property=
 <meta property="og:locale" content="uk_UA"><meta property="og:type" content="${path.startsWith('produkt/') ? 'product' : 'website'}"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:image" content="${e(absolute(page.image || 'media/og-image.jpg'))}">
 <link rel="preload" href="${e(prefix)}fonts/playfair-display-cyrillic-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${e(prefix)}fonts/onest-cyrillic-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="${e(prefix)}style.css">
+<link rel="stylesheet" href="${e(prefix)}style.css?v=${assetVersion}">
 <script>window.__ikraProduct=${json(analyticsProduct ? (({ id, name, price }) => ({ id, name, price }))(analyticsProduct) : null)};</script>
-<script type="module" src="${e(prefix)}analytics.mjs"></script><script type="module" src="${e(prefix)}app.mjs"></script>
-${path === '' ? '<script defer src="assets/js/roe.js"></script>' : ''}
+<script type="module" src="${e(prefix)}analytics.mjs?v=${assetVersion}"></script><script type="module" src="${e(prefix)}app.mjs?v=${assetVersion}"></script>
+${path === '' ? '<script defer src="assets/js/roe.js?v=' + assetVersion + '"></script>' : ''}
 <script type="application/ld+json">${json([{ ...organization, logo: base ? absolute(organizationLogo) : prefix + organizationLogo }, ...page.structured])}</script></head><body>
 <a class="skip" href="#main">До вмісту</a><header><div class="wrap header"><a class="wordmark" href="${e(prefix || './')}">${logo('logo-compact.svg')}</a><nav aria-label="Головна навігація">${link(prefix, 'katalog/', 'Каталог')}${link(prefix, deliveryPath, 'Доставка')}${link(prefix, producerPath, 'Про виробника')}</nav>${headerPhone}<a class="basket" href="${e(prefix)}koshyk/">Кошик <span id="cart-count">0</span></a></div></header>
 <main id="main">${page.body}</main><footer><div class="wrap footer"><span class="wordmark">${logo('logo-dark.svg', true)}</span><nav aria-label="Інформація">${link(prefix, producerPath, 'Про виробника')}${link(prefix, deliveryPath, 'Доставка')}${link(prefix, '#faq', 'Запитання')}${link(prefix, termsPath, 'Умови продажу')}${link(prefix, privacyPath, 'Політика конфіденційності')}</nav>${contactLinks()}<nav class="footer-varieties" aria-label="Види ікри">${varietyLinks(prefix)}</nav><p class="footer-delivery">${e(config.localDeliveryTerms)}</p><small>© 2026 ${e(config.siteName)}</small></div></footer><aside id="cookie-consent" class="cookie-consent" hidden aria-label="Налаштування cookies"><p>Ми використовуємо cookies для аналітики та покращення роботи сайту.</p><div><button class="button primary" data-consent="accept">Прийняти</button><button class="button secondary" data-consent="reject">Відхилити</button></div></aside><p id="notice" class="notice" role="status"></p><span id="cart-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span></body></html>`);
