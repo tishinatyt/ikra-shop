@@ -101,6 +101,39 @@ test('delivery is rejected below 1000 g and accepted at exactly 1000 g using cat
   assert.equal(spoofed.status, 400);
 });
 
+test('courier inside Chernihiv is paid below 1000 g and free from 1000 g', async t => {
+  t.mock.method(console, 'error', () => {});
+  let message = '';
+  // A fresh handler per request keeps these checks clear of the per-IP rate limit.
+  const handler = req => createHandler({ env: () => 'fixture-secret', send: async (_url, { body }) => {
+    message = JSON.parse(body).text;
+    return Response.json({ ok: true });
+  } })(req);
+  const base = { name: 'Покупець', phone: '0636002006', delivery: 'chernihiv', address: 'Миру, 1',
+    items: [{ id: 'rkp-1-18', title: 'Форель 200 г', qty: 1, grams: 200, price: 1419 }], total: 1419 };
+  const paid = await handler(request(allowed[0], 'POST', { ...base, deliveryFee: 150 }));
+  assert.equal(paid.status, 200);
+  assert.match(message, /<b>Товари:<\/b> 1\s419,00\s₴/);
+  assert.match(message, /<b>Кур’єр:<\/b> 150,00\s₴/);
+  assert.match(message, /<b>Разом до сплати:<\/b> 1\s569,00\s₴/);
+  const cached = await handler(request(allowed[0], 'POST', base));
+  assert.equal(cached.status, 200, 'pages cached before the paid courier still submit');
+  assert.match(message, /<b>Разом до сплати:<\/b> 1\s569/);
+  for (const deliveryFee of [0, 100, -150, '150']) {
+    const wrong = await handler(request(allowed[0], 'POST', { ...base, deliveryFee }));
+    assert.equal(wrong.status, 400, 'fee ' + deliveryFee);
+    assert.equal((await wrong.json()).code, 'INVALID_CART');
+  }
+  const free = await handler(request(allowed[0], 'POST', { ...base, deliveryFee: 0,
+    items: [{ id: 'rkp-1-16', title: 'Форель 500 г', qty: 2, grams: 500, price: 100 }], total: 200 }));
+  assert.equal(free.status, 200);
+  assert.match(message, /<b>Разом:<\/b> 200/);
+  assert.doesNotMatch(message, /Кур’єр:/);
+  const pickup = await handler(request(allowed[0], 'POST', { ...base, delivery: 'pickup', deliveryFee: 0 }));
+  assert.equal(pickup.status, 200);
+  assert.match(message, /<b>Разом:<\/b> 1\s419/);
+});
+
 test('checkout distinguishes rejected carts from network errors and server failures', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch'); });
   await assert.rejects(config.submitOrder({}), { code: 'UNAVAILABLE' });

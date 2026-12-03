@@ -9,6 +9,8 @@ const fields = { name: 80, phone: 32, address: 180, city: 100, npBranch: 120, ti
 const maxBodyBytes = 16_384;
 const limits = { windowMs: 600_000, maxPosts: 5, maxIps: 10_000 };
 const shippingThresholdGrams = 1000;
+// Courier inside Chernihiv below the free-shipping weight. Keep in sync with courierFee in config.mjs.
+const courierFeeCents = 15_000;
 const productCatalog: Record<string, { grams: number; availability: 'in_stock' | 'preorder' }> = {
   'rkp-1-03': { grams: 500, availability: 'preorder' }, 'rkp-1-06': { grams: 190, availability: 'preorder' },
   'rkp-1-01': { grams: 500, availability: 'in_stock' },
@@ -101,10 +103,15 @@ function validate(data: Record<string, unknown>) {
     totalGrams += grams * qty;
     seen.add(id);
   }
-  if (delivery !== 'pickup' && totalGrams < shippingThresholdGrams) return invalid('delivery requires at least 1000 g', 'INVALID_CART');
+  if (delivery === 'novaposhta' && totalGrams < shippingThresholdGrams) return invalid('Nova Poshta requires at least 1000 g', 'INVALID_CART');
   const total = items.reduce((sum, item) => sum + item.subtotal, 0);
   if (cents(data.total, 1_500_000_000) !== total) return invalid('total does not match items', 'INVALID_CART');
-  return { ...clean, phone, delivery, items, total, totalGrams };
+  const deliveryFee = delivery === 'chernihiv' && totalGrams < shippingThresholdGrams ? courierFeeCents : 0;
+  // Pages cached before the paid courier send no fee; when a fee is sent it must match the server's.
+  if (data.deliveryFee !== undefined && (data.deliveryFee === 0 ? 0 : cents(data.deliveryFee, 100_000)) !== deliveryFee) {
+    return invalid('delivery fee does not match', 'INVALID_CART');
+  }
+  return { ...clean, phone, delivery, items, total, totalGrams, deliveryFee };
 }
 
 export function createHandler({ env, send = fetch, now = () => new Date() }: Dependencies) {
@@ -189,7 +196,11 @@ export function createHandler({ env, send = fetch, now = () => new Date() }: Dep
       ...order.items.map(item => escape(item.title) + ' × ' + item.qty + ' (' + item.grams * item.qty + ' г; ' +
         (item.availability === 'in_stock' ? 'В наявності' : 'Під замовлення') + ') = ' + money.format(item.subtotal / 100)),
       '', '<b>Вага:</b> ' + order.totalGrams + ' г',
-      '<b>Разом:</b> ' + money.format(order.total / 100),
+      ...(order.deliveryFee ? [
+        '<b>Товари:</b> ' + money.format(order.total / 100),
+        '<b>Кур’єр:</b> ' + money.format(order.deliveryFee / 100),
+        '<b>Разом до сплати:</b> ' + money.format((order.total + order.deliveryFee) / 100)
+      ] : ['<b>Разом:</b> ' + money.format(order.total / 100)]),
       '<b>Коментар:</b> ' + escape(order.comment || 'Не вказано'),
       '<b>Час замовлення (Київ):</b> ' + stamp.format(date)
     ].join('\n');

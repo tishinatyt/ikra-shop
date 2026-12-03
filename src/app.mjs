@@ -169,6 +169,11 @@ const result = document.querySelector('#order-result');
 const orderFallback = document.querySelector('#order-fallback');
 let updateDeliveryOptions = () => {};
 
+/** Courier inside Chernihiv is paid below the free-shipping weight; pickup and free deliveries cost nothing. */
+export function deliveryFee(method, grams) {
+  return method === 'chernihiv' && grams < config.shippingThresholdGrams ? config.courierFee : 0;
+}
+
 async function getLines() {
   return (await getProducts()).filter(p => Object.hasOwn(cart, p.id)).map(p => ({ ...p, quantity: cart[p.id] }));
 }
@@ -200,10 +205,11 @@ async function renderOrder() {
     shippingProgress.setAttribute('aria-valuenow', String(Math.min(grams, threshold)));
     shippingProgress.firstElementChild.style.width = Math.min(100, grams / threshold * 100) + '%';
     shippingHint.textContent = grams < threshold
-      ? 'Додайте ще ' + (threshold - grams) + ' г — і доставка буде безкоштовною (кур’єр по Чернігову або Нова Пошта). Самовивіз доступний завжди.'
+      ? 'Кур’єр по Чернігову — ' + money(config.courierFee) + '. Додайте ще ' + (threshold - grams) +
+        ' г — і кур’єр або Нова Пошта будуть безкоштовними. Самовивіз — безкоштовно завжди.'
       : 'Вага для безкоштовної доставки досягнута. Кур’єр по Чернігову або Нова Пошта — безкоштовно.';
   }
-  updateDeliveryOptions(grams);
+  updateDeliveryOptions(grams, totalPrice);
   form.hidden = !lines.length || !!missing.length;
 }
 
@@ -219,11 +225,17 @@ if (form) {
   const deliveryFields = [...form.querySelectorAll('[data-delivery]')];
   const shippingOptions = [...delivery.querySelectorAll('[data-paid-delivery]')];
   const paymentHint = document.querySelector('#payment-hint');
+  const orderSum = document.querySelector('#order-sum');
   let cartGrams = 0;
+  let cartPrice = null;
   function updatePaymentHint() {
     paymentHint.textContent = delivery.value === 'pickup'
       ? 'Оплата при отриманні під час самовивозу.'
       : 'Передоплата на картку. Реквізити надішлемо після підтвердження замовлення.';
+    const fee = deliveryFee(delivery.value, cartGrams);
+    orderSum.textContent = cartPrice == null ? '' : fee
+      ? 'До сплати: ' + money(cartPrice + fee) + ' — товари ' + money(cartPrice) + ' і кур’єр ' + money(fee) + '.'
+      : 'До сплати: ' + money(cartPrice) + (delivery.value === 'pickup' ? '.' : ', доставка безкоштовна.');
   }
   function updateDelivery() {
     for (const fieldset of deliveryFields) {
@@ -233,11 +245,12 @@ if (form) {
     }
     updatePaymentHint();
   }
-  updateDeliveryOptions = grams => {
+  updateDeliveryOptions = (grams, price = null) => {
     cartGrams = grams;
+    cartPrice = price;
     const allowed = grams >= config.shippingThresholdGrams;
     for (const option of shippingOptions) option.disabled = !allowed;
-    if (!allowed && delivery.value !== 'pickup') delivery.value = 'pickup';
+    if (!allowed && delivery.value === 'novaposhta') delivery.value = 'pickup';
     updateDelivery();
   };
   updateDelivery();
@@ -313,13 +326,14 @@ if (form) {
         return;
       }
       const actualGrams = lines.reduce((sum, product) => sum + product.weight * product.quantity, 0);
-      if (fields.delivery !== 'pickup' && actualGrams < config.shippingThresholdGrams) {
-        result.textContent = 'Для безкоштовної доставки додайте ще ' + (config.shippingThresholdGrams - actualGrams) + ' г або виберіть самовивіз.';
+      if (fields.delivery === 'novaposhta' && actualGrams < config.shippingThresholdGrams) {
+        result.textContent = 'Нова Пошта доступна від 1000 г: додайте ще ' + (config.shippingThresholdGrams - actualGrams) +
+          ' г або виберіть кур’єра по Чернігову чи самовивіз.';
         return;
       }
       const order = { ...fields, phone: '+380' + digits,
         items: lines.map(({ id, name, quantity, price, weight }) => ({ id, title: name, qty: quantity, price, grams: weight })),
-        total: payable };
+        total: payable, deliveryFee: deliveryFee(fields.delivery, actualGrams) };
       const response = await config.submitOrder(order);
       trackOrderConversion(response, order);
       for (const { id, quantity } of lines) {

@@ -52,8 +52,9 @@ const deliveryPath = 'dostavka-chernihiv/';
 const seasonPath = 'ikra-na-novyi-rik/';
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv', dateStyle: 'short' }).format(new Date());
 const seasonalBanner = config.newYearPromotionUntil && today <= config.newYearPromotionUntil;
-const homeTitle = 'Червона ікра в Чернігові — самовивіз і доставка';
-const deliverySummary = 'Самовивіз у Чернігові або безкоштовна доставка кур’єром чи Новою Поштою від 1 кг продукції.';
+const homeTitle = 'Червона ікра в Чернігові';
+const courierFee = config.courierFee + ' ₴';
+const deliverySummary = 'Самовивіз щодня 9:00–20:00 на Мстиславській, 67. Кур’єр по місту — ' + courierFee + ', від 1 кг — безкоштовно.';
 const warrantyPromise = 'Якщо незалежна акредитована лабораторія підтвердить, що ікра з нашого магазину не натуральна, ми повернемо 100% вартості та компенсуємо витрати на експертизу.';
 const faq = [
   ['Як працює доставка в Чернігові та по Україні?', config.localDeliveryTerms],
@@ -97,15 +98,17 @@ const seal = `<svg class="warranty-seal" viewBox="0 0 160 160" aria-hidden="true
 </svg>`;
 const warrantyLink = prefix => '<p class="warranty-link">' + shield + link(prefix, warrantyPath, 'Гарантія натуральності') + '</p>';
 
-function image(p, prefix, eager = false) {
+// options.sizes overrides the responsive sizes; options.priority marks the image the first screen waits for.
+function image(p, prefix, eager = false, options = {}) {
   if (!p.photo) return '<div class="placeholder ' + e(p.species) + '" role="img" aria-label="Фото готується: ' + e(species[p.species]) + '"><span>' + e(species[p.species]) + '</span><small>Фото готується</small></div>';
   const similar = p.photo_source === 'similar';
   const blend = p.photo_source === 'placeholder' ? '' :
     [p.photo.small, p.photo.large].every(path => opaqueLightPhotos.has(path)) ? ' photo-multiply' : '';
+  const sizes = options.sizes ?? (eager ? '(max-width: 760px) 92vw, 560px' : '(max-width: 760px) 45vw, 300px');
   const img = '<div class="ice-photo"><img class="product-photo' + blend + '" width="600" height="450" src="' + e(prefix + p.photo.small) +
     '" srcset="' + e(prefix + p.photo.small) + ' 480w, ' + e(prefix + p.photo.large) +
-    ' 960w" sizes="' + (eager ? '(max-width: 760px) 92vw, 560px' : '(max-width: 760px) 45vw, 300px') +
-    '" loading="' + (eager ? 'eager' : 'lazy') + '" decoding="async" alt="' +
+    ' 960w" sizes="' + sizes + '" loading="' + (eager ? 'eager' : 'lazy') + '"' +
+    (options.priority ? ' fetchpriority="high"' : '') + ' decoding="async" alt="' +
     e(p.alt || ('Ікра ' + varieties[p.species][1] + ' «' + p.brand + '» ' + p.weight + ' г — купити в Чернігові')) + '"></div>';
   return similar ? '<figure class="similar-photo">' + img + '<figcaption>Фото іншого фасування</figcaption></figure>' : img;
 }
@@ -113,9 +116,9 @@ function add(id, enabled, kind = 'product', availability = 'in_stock') {
   return '<button class="button" data-add="' + e(id) + '" data-kind="' + kind + '"' +
     (enabled ? '' : ' disabled') + '>' + (availability === 'preorder' ? 'Замовити' : 'До кошика') + '</button>';
 }
-function card(p, prefix) {
+function card(p, prefix, priority = false) {
   return '<article class="card" data-id="' + e(p.id) + '"><a class="card-image" href="' + e(prefix + productPath(p)) +
-    '">' + image(p, prefix) + '</a><div class="card-info"><p class="product-meta"><span>' + e(p.brand) + '</span><span>' + p.weight +
+    '">' + image(p, prefix, priority, priority ? { sizes: '(max-width: 760px) 92vw, 300px', priority: true } : {}) + '</a><div class="card-info"><p class="product-meta"><span>' + e(p.brand) + '</span><span>' + p.weight +
     ' г</span></p><h3>' + link(prefix, productPath(p), p.name) + '</h3><p class="stock ' + (p.availability === 'in_stock' ? 'in-stock' : 'preorder') + '">' + stocks[p.availability] +
     '</p><div class="card-buy"><strong>' + money(p.price) + '</strong>' + add(p.id, true, 'product', p.availability) +
     '</div>' + warrantyLink(prefix) + '</div></article>';
@@ -145,18 +148,40 @@ const setCards = prefix => sets.map(set => '<article class="card">' + image(set.
   '<div class="card-info"><h3>' + e(set.name) + '</h3><ul>' + set.items.map(p => '<li>' +
   link(prefix, productPath(p), p.name) + '</li>').join('') + '</ul><div class="card-buy"><strong>' +
   money(set.price) + '</strong>' + add(set.id, true, 'set') + '</div></div></article>').join('');
-entry('', 'Червона ікра в Чернігові', 'Червона ікра в Чернігові: самовивіз на Мстиславській, 67. Безкоштовний кур’єр і Нова Пошта по Україні для замовлень від 1 кг. Ціни та наявність у каталозі.', `
-<section class="hero"><canvas id="roe" aria-hidden="true"></canvas><div class="lid"><div class="lid-inner">
+// The first screen sells: jars with prices sit right next to the headline, on phones and on desktop.
+// Most visitors arrive from search on a phone and leave within the first screen if they see no product.
+const positions = count => {
+  const tens = count % 100;
+  const ones = count % 10;
+  return count + ' ' + (tens >= 11 && tens <= 14 ? 'позицій' : ones === 1 ? 'позиція' : ones >= 2 && ones <= 4 ? 'позиції' : 'позицій');
+};
+const railHits = hits.filter(p => p.availability === 'in_stock').slice(0, 4);
+const moreHits = hits.filter(p => !railHits.includes(p));
+function railCard(p, index) {
+  const path = productPath(p);
+  return '<article class="rail-card" data-id="' + e(p.id) + '"><a class="rail-photo" href="' + e(path) + '" tabindex="-1" aria-hidden="true">' +
+    image(p, '', index < 2, { sizes: '(max-width: 1099px) 46vw, 240px', priority: index === 0 }) +
+    '</a><div class="rail-info"><h3>' + link('', path, 'Ікра ' + varieties[p.species][1]) + '</h3><p class="rail-meta">' +
+    e(p.brand) + ', ' + p.weight + ' г</p><div class="rail-buy"><strong>' + money(p.price) + '</strong>' +
+    add(p.id, true, 'product', p.availability) + '</div></div></article>';
+}
+const heroContacts = [config.phone && '<a class="button primary" href="tel:' + e(config.phone) + '">Подзвонити</a>',
+  config.telegram && '<a class="button ghost" href="' + e(config.telegram) + '" aria-label="Написати в Telegram">Telegram</a>'].filter(Boolean).join('');
+entry('', 'Червона ікра в Чернігові', 'Червона ікра в Чернігові: самовивіз на Мстиславській, 67, кур’єр по місту — ' + courierFee + ', від 1 кг — безкоштовно. Ціни й наявність форелі, кети, горбуші.', `
+<section class="hero"><canvas id="roe" aria-hidden="true"></canvas><div class="hero-layout"><div class="lid"><div class="lid-inner">
 <h1>${homeTitle}</h1><p class="lead">${deliverySummary}</p>
-<div class="hero-actions"><a class="button primary" href="katalog/">Перейти до каталогу</a><a href="#delivery">Умови доставки</a></div>
-</div></div></section>
+<div class="hero-actions">${heroContacts}</div>
+</div></div>
+${railHits.length ? '<div class="hero-rail"><div class="rail-head"><h2>У наявності</h2><a href="katalog/">Весь каталог</a></div><div class="rail-track">' +
+  railHits.map(railCard).join('') + '<a class="rail-more" href="katalog/"><strong>Весь каталог</strong><span>' + positions(products.length) +
+  ': форель, кета, горбуша, нерка, кижуч, чавича</span></a></div></div>' : ''}
+</div></section>
+${moreHits.length ? '<section class="slab" id="hits"><div class="section-head"><h2>Популярні фасування</h2><a href="katalog/">Весь каталог</a></div><div class="grid">' + grid(moreHits, '') + '</div></section>' : ''}
 ${seasonalBanner ? '<section class="slab" data-season-until="' + e(config.newYearPromotionUntil) + '"><h2>Ікра на Новий рік у Чернігові</h2><p>Добірка для святкового столу та подарунків.</p>' + link('', seasonPath, 'Переглянути новорічну добірку') + '</section>' : ''}
-<section class="slab" id="hits"><div class="section-head"><h2>Хіти</h2><a href="katalog/">Весь каталог</a></div>
-${hits.length ? '<div class="grid">' + grid(hits, '') + '</div>' : '<p class="empty">Добірку готуємо. Тут з’являться форель, горбуша, кета й чавича після оновлення асортименту.</p>'}</section>
 <section class="slab warranty" id="warranty"><div class="warranty-inner">${seal}<div><h2>Гарантія натуральності</h2><p>${warrantyPromise}</p><a class="button" href="${warrantyPath}">Умови гарантії</a> <a href="${producerPath}#certificates">Сертифікати виробника</a></div></div></section>
 <section class="slab" id="sets"><h2>Подарункові набори</h2>${sets.length ? '<div class="grid">' + setCards('') + '</div>' : '<p>Набори з кількох видів ікри з’являться після оновлення асортименту.</p>'}</section>
 <section class="slab"><h2>Види ікри</h2>${varietyLinks('')}</section>
-<section class="slab" id="delivery"><h2>Доставка в Чернігові та по Україні</h2><p>${e(config.localDeliveryTerms)}</p><p>${link('', deliveryPath, 'Докладніше про доставку')}</p><ul class="benefits"><li>Самовивіз щодня 9:00–20:00</li><li>Кур’єр і Нова Пошта безкоштовно від 1 кг</li><li>Оплата при отриманні для самовивозу</li><li>Передоплата на картку для доставки</li></ul></section>
+<section class="slab" id="delivery"><h2>Доставка в Чернігові та по Україні</h2><p>${e(config.localDeliveryTerms)}</p><p>${link('', deliveryPath, 'Докладніше про доставку')}</p><ul class="benefits"><li>Самовивіз щодня 9:00–20:00</li><li>Кур’єр по Чернігову — ${courierFee}</li><li>Від 1 кг кур’єр і Нова Пошта безкоштовно</li><li>Передоплата на картку для доставки</li></ul></section>
 <section class="slab" id="faq"><h2>Поширені запитання</h2>${faqBody(faq)}</section>`,
 [faqSchema(faq)], { query: 'купити червону ікру в Чернігові' });
 
@@ -230,14 +255,14 @@ const deliveryTitle = 'Доставка ікри по Чернігову';
 const deliveryCrumbs = [...home, [deliveryPath, deliveryTitle]];
 const deliveryFaq = [
   ['Де доступний самовивіз?', 'Самовивіз за адресою Чернігів, вул. Мстиславська, 67, щодня 9:00–20:00. Оплата при отриманні.'],
-  ['Коли кур’єр і Нова Пошта безкоштовні?', 'Коли сумарна вага банок у кошику становить щонайменше 1000 г. Для доставки потрібна передоплата на картку; реквізити надішлемо після підтвердження.'],
-  ['Що робити, якщо в кошику менше 1 кг?', 'Можна оформити самовивіз. Додайте товари до 1000 г, щоб стали доступні безкоштовні кур’єр по Чернігову або Нова Пошта.']
+  ['Скільки коштує кур’єр по Чернігову?', 'Кур’єр по Чернігову — ' + courierFee + '. Коли сумарна вага банок у кошику становить щонайменше 1000 г, доставка безкоштовна. Потрібна передоплата на картку; реквізити надішлемо після підтвердження.'],
+  ['Коли доступна Нова Пошта?', 'Нова Пошта по Україні — безкоштовно для замовлень від 1000 г продукції. Для меншої ваги оберіть самовивіз або кур’єра по Чернігову.']
 ];
-entry(deliveryPath, deliveryTitle, 'Самовивіз і безкоштовна доставка ікри по Чернігову та Україні: кур’єр або Нова Пошта від 1 кг. Передоплата на картку після підтвердження. Деталі — тут.', `
+entry(deliveryPath, deliveryTitle, 'Самовивіз і доставка ікри по Чернігову: кур’єр — ' + courierFee + ', від 1 кг — безкоштовно. Нова Пошта по Україні від 1 кг. Передоплата на картку після підтвердження.', `
 <article class="slab info-page">${crumb('../', deliveryCrumbs)}<h1>${deliveryTitle}</h1>
 <p class="intro">Самовивіз: ${e(config.pickupAddress)}, щодня 9:00–20:00. Оплата при отриманні.</p>
-<p>Кур’єр по Чернігову та Нова Пошта по Україні — безкоштовно, якщо сумарна вага продукції в кошику не менша за 1000 г. Для цих способів доставки — передоплата на картку; реквізити надсилаємо після підтвердження замовлення.</p>
-<p>Для замовлення меншої ваги доступний самовивіз. У кошику показуємо, скільки грамів залишилося до безкоштовної доставки.</p>
+<p>Кур’єр по Чернігову — ${courierFee}. Якщо сумарна вага продукції в кошику не менша за 1000 г, кур’єр безкоштовний. Нова Пошта по Україні — безкоштовно від 1000 г. Для доставки — передоплата на картку; реквізити надсилаємо після підтвердження замовлення.</p>
+<p>У кошику показуємо вартість доставки і скільки грамів залишилося до безкоштовної.</p>
 <p>${link('../', 'katalog/', 'Перейти до каталогу')}</p>${contactLinks()}</article>
 <section class="slab"><h2>Запитання про доставку</h2>${faqBody(deliveryFaq, '../')}</section>`,
 [breadcrumbSchema(deliveryCrumbs), faqSchema(deliveryFaq)], { query: 'ікра з доставкою Чернігів' });
@@ -263,13 +288,17 @@ for (const [key, [, name, paragraphs, serving]] of Object.entries(varieties)) {
   const entries = [...catalog, [path, heading]];
   const selected = products.filter(p => p.species === key);
   const description = snippet(heading + ': ціни, фасування та наявність. ' + serving, [
-    'Самовивіз у Чернігові. Кур’єр і Нова Пошта безкоштовно від 1 кг.', 'Доставка по Україні Новою поштою від 1 кг.',
+    'Самовивіз у Чернігові. Кур’єр по місту ' + courierFee + ', від 1 кг безкоштовно.', 'Доставка по Україні Новою поштою від 1 кг.',
     'Порівняйте доступні фасування.', 'Дізнайтеся умови самовивозу й доставки.'
   ]);
+  // Ads lead straight here, so the jars and prices come first and the reading comes after.
+  const ordered = [...selected].sort((a, b) => Number(b.availability === 'in_stock') - Number(a.availability === 'in_stock'));
   entry(path, heading + ' — ціни', description, `
-<article class="slab info-page">${crumb('../', entries)}<h1>${heading}</h1>
+<section class="slab variety-head">${crumb('../', entries)}<h1>${heading}</h1>
+<p class="variety-lead">${deliverySummary} <a href="tel:${e(config.phone)}">${e(config.phoneDisplay)}</a></p>
+<div class="grid">${ordered.map((p, i) => card(p, '../', i === 0)).join('')}</div></section>
+<article class="slab info-page"><h2>Про ікру ${e(name)}</h2>
 ${paragraphs.map(p => '<p>' + e(p) + '</p>').join('')}</article>
-<section class="slab"><h2>Фасування та ціни</h2><div class="grid">${grid(selected, '../')}</div></section>
 <section class="slab"><h2>Самовивіз і доставка</h2><p>${e(config.localDeliveryTerms)}</p>
 <p>${link('../', deliveryPath, 'Переглянути умови доставки')}</p></section>`, [breadcrumbSchema(entries)],
   { query: 'ікра ' + name + ' Чернігів ціна' });
@@ -319,7 +348,7 @@ ${config.viber ? '<a class="button secondary" href="' + e(config.viber) + '">Н�
 <label>Телефон<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+380 (00) 000-00-00" required maxlength="32"></label>
 <label>Спосіб доставки<select name="delivery" required>
 <option value="pickup">Самовивіз</option>
-<option value="chernihiv" data-paid-delivery disabled>Кур’єр по Чернігову — безкоштовно від 1 кг</option>
+<option value="chernihiv">Кур’єр по Чернігову — ${courierFee}, від 1 кг безкоштовно</option>
 <option value="novaposhta" data-paid-delivery disabled>Нова Пошта по Україні — безкоштовно від 1 кг</option>
 </select></label>
 <p data-delivery="pickup" class="pickup-info">${e(config.pickupAddress)}, щодня 9:00–20:00. Оплата при отриманні.</p>
@@ -331,6 +360,7 @@ ${config.viber ? '<a class="button secondary" href="' + e(config.viber) + '">Н�
 <label>Відділення Нової пошти<input name="npBranch" required maxlength="120"></label>
 </fieldset>
 <label>Бажаний час (необов’язково)<input name="time" maxlength="60"></label>
+<p id="order-sum" class="order-sum" aria-live="polite"></p>
 <p id="payment-hint" class="payment-hint">Оплата при отриманні під час самовивозу.</p>
 <label>Коментар<textarea name="comment" rows="3" maxlength="400"></textarea></label>
 <div hidden><label>Вебсайт<input name="website" tabindex="-1" autocomplete="off"></label></div>
@@ -339,7 +369,7 @@ ${config.viber ? '<a class="button secondary" href="' + e(config.viber) + '">Н�
 const privacyPath = 'polityka-konfidentsiinosti/';
 const termsPath = 'umovy-prodazhu/';
 entry(privacyPath, 'Політика конфіденційності', 'Дізнайтеся, які контактні дані ми отримуємо під час замовлення, як використовуємо cookies та аналітику і як попросити видалити ваші дані сайту.', `<div class="slab"><h1>Політика конфіденційності</h1><p>Під час оформлення замовлення ми отримуємо ваше ім’я, номер телефону та адресу доставки або дані пункту видачі. Ці дані потрібні, щоб підтвердити замовлення, зв’язатися з вами та доставити його.</p><p>Дані замовлення обробляються в Supabase. Для сповіщення працівників магазину про нові замовлення використовується Telegram. Ми не продаємо ваші персональні дані.</p><p>Сайт зберігає кошик і ваш вибір щодо cookies у браузері. За вашою згодою Google Analytics та Google Ads використовують cookies і подібні технології для вимірювання відвідувань та ефективності реклами. Ви можете змінити вибір у налаштуваннях браузера.</p><p>Щоб попросити видалити дані замовлення, напишіть нам на <a href="tel:${e(config.phone)}">${e(config.phoneDisplay || config.phone)}</a> або в <a href="${e(config.telegram)}">Telegram</a>. Для пошуку замовлення вкажіть його номер і телефон.</p><p>Контакт магазину: <a href="tel:${e(config.phone)}">${e(config.phoneDisplay || config.phone)}</a>.</p></div>`, [], { query: 'політика конфіденційності магазину ікри' });
-entry(termsPath, 'Умови продажу', 'Умови самовивозу, доставки, оплати, повернення та зберігання червоної ікри в магазині у Чернігові. Ознайомтеся з правилами магазину перед купівлею.', `<div class="slab"><h1>Умови продажу</h1><h2>Отримання замовлення</h2><p>Самовивіз: Чернігів, вул. Мстиславська, 67, щодня з 9:00 до 20:00. При самовивозі оплата при отриманні.</p><p>Доставка кур’єром у Чернігові та Новою поштою по Україні безкоштовна для замовлень від 1 кг. Для доставки потрібна передоплата на картку після підтвердження замовлення; реквізити надішлемо після підтвердження.</p><h2>Повернення та гарантія</h2><p>Умови гарантії натуральності та повернення описані на сторінці <a href="../harantiia/">Гарантія натуральності</a>.</p><h2>Зберігання</h2><p>Зберігайте ікру в холодильнику за температури, зазначеної виробником на етикетці. Після відкриття дотримуйтеся умов і строку зберігання для відкритої упаковки, вказаних виробником.</p></div>`, [], { query: 'умови продажу ікри та доставки' });
+entry(termsPath, 'Умови продажу', 'Умови самовивозу, доставки, оплати, повернення та зберігання червоної ікри в магазині у Чернігові. Ознайомтеся з правилами магазину перед купівлею.', `<div class="slab"><h1>Умови продажу</h1><h2>Отримання замовлення</h2><p>Самовивіз: Чернігів, вул. Мстиславська, 67, щодня з 9:00 до 20:00. При самовивозі оплата при отриманні.</p><p>Доставка кур’єром у Чернігові коштує ${courierFee}; для замовлень від 1 кг вона безкоштовна. Нова Пошта по Україні — безкоштовно для замовлень від 1 кг. Для доставки потрібна передоплата на картку після підтвердження замовлення; реквізити надішлемо після підтвердження.</p><h2>Повернення та гарантія</h2><p>Умови гарантії натуральності та повернення описані на сторінці <a href="../harantiia/">Гарантія натуральності</a>.</p><h2>Зберігання</h2><p>Зберігайте ікру в холодильнику за температури, зазначеної виробником на етикетці. Після відкриття дотримуйтеся умов і строку зберігання для відкритої упаковки, вказаних виробником.</p></div>`, [], { query: 'умови продажу ікри та доставки' });
 
 const missing = [...home, ['404.html', 'Сторінку не знайдено']];
 entry('404.html', 'Сторінку не знайдено', 'Ця сторінка недоступна. Відкрийте каталог магазину «' + config.siteName + '», щоб знайти потрібний вид ікри та переглянути доступні ціни й фасування.', '<div class="slab">' + crumb(absolute(''), missing) + '<h1>Сторінку не знайдено</h1><p>Перейдіть на головну або відкрийте каталог.</p><a class="button" href="' + e(absolute('katalog/')) + '">До каталогу</a></div>', [breadcrumbSchema(missing)], { noindex: true, query: '—' });
@@ -457,7 +487,8 @@ gtag('config', 'G-TCSPL6WXF6');
 gtag('config', 'AW-18593348016');
 </script>
 <script type="text/javascript">
-(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","zkmekvgq44");
+// Session recordings start after the page has loaded, so on slow mobile networks they do not compete with the first screen.
+(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};c.addEventListener("load",function(){t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);},{once:true});})(window,document,"clarity","script","zkmekvgq44");
 </script>`;
   const output = path.endsWith('.html') ? path : path + 'index.html';
   await mkdir('dist/' + output.slice(0, output.lastIndexOf('/') + 1), { recursive: true });
@@ -475,6 +506,7 @@ ${page.noindex ? '<meta name="robots" content="noindex">' : ''}
 ${base ? '<link rel="canonical" href="' + e(absolute(path)) + '"><meta property="og:url" content="' + e(absolute(path)) + '">' : ''}
 <meta property="og:locale" content="uk_UA"><meta property="og:type" content="${path.startsWith('produkt/') ? 'product' : 'website'}"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:image" content="${e(absolute(page.image || 'media/og-image.jpg'))}">
 <link rel="preload" href="${e(prefix)}fonts/playfair-display-cyrillic-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="${e(prefix)}fonts/onest-cyrillic-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${e(prefix)}style.css">
 <script>window.__ikraProduct=${json(analyticsProduct ? (({ id, name, price }) => ({ id, name, price }))(analyticsProduct) : null)};</script>
 <script type="module" src="${e(prefix)}analytics.mjs"></script><script type="module" src="${e(prefix)}app.mjs"></script>

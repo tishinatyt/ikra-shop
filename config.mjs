@@ -1,3 +1,7 @@
+// Paid courier inside Chernihiv for carts lighter than shippingThresholdGrams (UAH).
+// Keep in sync with courierFeeCents in supabase/functions/ikra-order/handler.ts.
+const courierFee = 150;
+
 export const config = {
   analytics: {
     ga4: 'G-TCSPL6WXF6',
@@ -17,7 +21,8 @@ export const config = {
   orderFunctionUrl: 'https://pqasdmiqnlyyjwmmqeyc.supabase.co/functions/v1/ikra-order',
   pickupAddress: 'Чернігів, вул. Мстиславська, 67',
   pickupHours: 'Щодня 9:00–20:00',
-  localDeliveryTerms: 'Самовивіз: Чернігів, вул. Мстиславська, 67, щодня 9:00–20:00, оплата при отриманні. Кур’єр по Чернігову та Нова Пошта по Україні — безкоштовно від 1000 г продукції; передоплата на картку, реквізити надішлемо після підтвердження.',
+  localDeliveryTerms: 'Самовивіз: Чернігів, вул. Мстиславська, 67, щодня 9:00–20:00, оплата при отриманні. Кур’єр по Чернігову — ' + courierFee + ' ₴, від 1000 г продукції — безкоштовно. Нова Пошта по Україні — безкоштовно від 1000 г. Для доставки — передоплата на картку, реквізити надішлемо після підтвердження.',
+  courierFee,
   address: { '@type': 'PostalAddress', streetAddress: 'вул. Мстиславська, 67', addressLocality: 'Чернігів', addressCountry: 'UA' },
   openingHours: 'Mo-Su 09:00-20:00',
   shippingThresholdGrams: 1000,
