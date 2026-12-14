@@ -1,5 +1,21 @@
 [
-  {
+ {
+    "id": "rkp-1-trout-200",
+    "slug": "rkp-1-trout-200",
+    "name": "Ікра форелі, 200 г · пл/б",
+    "species": "trout",
+    "brand": "",
+    "weight": 200,
+    "packaging": "plastic",
+    "temperature": "0…+6 °C",
+    "availability": "in_stock",
+    "visible": true,
+    "price": 1240,
+    "photo": {
+      "small": "media/products/trout-200-plastic-480.webp",
+      "large": "media/products/trout-200-plastic-960.webp"
+    }
+}, {
     "id": "rkp-1-03",
     "slug": "rkp-1-03",
     "name": "Ікра форелі «Золота Унція», 500 г · ск/б",
